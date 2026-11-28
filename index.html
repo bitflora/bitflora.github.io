@@ -548,7 +548,6 @@
       });
       const place = t => t.el.style.transform = `translate(${t.x}px, ${t.y}px) rotate(${t.heading + Math.PI / 2}rad)`;
       ticks.forEach(place);
-      if (calm.matches) return;
 
       let last = performance.now();
       requestAnimationFrame(function step(now) {
