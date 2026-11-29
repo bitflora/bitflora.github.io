@@ -168,6 +168,24 @@
       background: radial-gradient(ellipse at 50% 45%, #1b2638, #05070b 75%), #05070b;
     }
     body[data-theme="tricorder"] #warp { opacity: 1; }
+    .warp-jump {
+      position: fixed; inset: 0; z-index: 10;
+      overflow: hidden; pointer-events: none;
+      background: radial-gradient(ellipse at 50% 45%, #26507a, #101b3c 32%, #050818 72%);
+    }
+    .warp-jump-field {
+      position: absolute; inset: 0;
+      transform-origin: 50% 45%;
+    }
+    .warp-jump-field span {
+      position: absolute; left: 50%; top: 45%;
+      width: var(--length); height: var(--thickness);
+      transform-origin: left center;
+      transform: rotate(var(--angle)) translateX(var(--distance));
+      background: linear-gradient(90deg, transparent, var(--star));
+      border-radius: 50%;
+    }
+    .book.warp-flight { z-index: 11; }
     body[data-theme="tricorder"] .book {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 36px; padding: 22px;
@@ -670,7 +688,7 @@
       el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
     }
 
-    async function wipeBlocks(c, entering) {
+    async function wipeBlocks(reveal, entering) {
       const wipe = document.createElement('div');
       wipe.className = 'block-wipe';
       wipe.setAttribute('aria-hidden', 'true');
@@ -711,12 +729,69 @@
       document.body.appendChild(wipe);
       try {
         await animateTiles(closed, open);
-        bookEl.classList.remove('morphing');
-        show(c);
-        if (narrow.matches) chapterEl.scrollIntoView({ behavior: 'instant' });
+        reveal();
         await animateTiles(open, closed);
       } finally {
         wipe.remove();
+      }
+    }
+
+    async function jumpToSpace(reveal, entering) {
+      const jump = document.createElement('div');
+      jump.className = 'warp-jump';
+      jump.setAttribute('aria-hidden', 'true');
+      const field = document.createElement('div');
+      field.className = 'warp-jump-field';
+      const colors = ['#7bbfff', '#b7a7ff', '#def3ff'];
+      for (let i = 0; i < 72; i++) {
+        const star = document.createElement('span');
+        star.style.setProperty('--angle', `${i * 137.5}deg`);
+        star.style.setProperty('--distance', `${2 + Math.random() * 47}vmax`);
+        star.style.setProperty('--length', `${1 + Math.random() * 8}vmax`);
+        star.style.setProperty('--thickness', `${1 + Math.random() * 1.5}px`);
+        star.style.setProperty('--star', colors[i % colors.length]);
+        field.appendChild(star);
+      }
+      jump.appendChild(field);
+      document.body.appendChild(jump);
+
+      const coverTime = 300;
+      const flightTime = 780;
+      const direction = entering ? 'normal' : 'reverse';
+      const fade = () => jump.animate({ opacity: [0, 1] }, {
+        duration: coverTime, direction, easing: 'ease-in', fill: 'both',
+      }).finished;
+      const fly = async () => {
+        const warp = jump.getBoundingClientRect();
+        const book = bookEl.getBoundingClientRect();
+        const transformOrigin = `${warp.left + warp.width * 0.5 - book.left}px ${warp.top + warp.height * 0.45 - book.top}px`;
+        const options = { duration: flightTime, direction, easing: 'ease-out', fill: 'both' };
+        bookEl.classList.add('warp-flight');
+        let flight;
+        try {
+          flight = bookEl.animate([
+            { transformOrigin, transform: 'perspective(1100px) rotateY(-42deg) rotateZ(-14deg) scale(0.08)', opacity: 0 },
+            { transformOrigin, transform: 'perspective(1100px) rotateY(8deg) rotateZ(2deg) scale(1.02)', opacity: 1, offset: 0.72 },
+            { transformOrigin, transform: 'perspective(1100px) rotateY(0deg) rotateZ(0deg) scale(1)', opacity: 1 },
+          ], options);
+          const backdrop = jump.animate([{ opacity: 1 }, { opacity: 0.88, offset: 0.34 }, { opacity: 0 }], options);
+          await Promise.all([flight.finished, backdrop.finished]);
+        } finally {
+          flight?.cancel();
+          bookEl.classList.remove('warp-flight');
+        }
+      };
+
+      try {
+        field.animate([
+          { transform: 'scale(0.35)', opacity: 0.5 },
+          { transform: 'scale(2.8)', opacity: 1 },
+        ], { duration: coverTime + flightTime, direction, fill: 'both' });
+        await (entering ? fade() : fly());
+        reveal();
+        await (entering ? fly() : fade());
+      } finally {
+        jump.remove();
       }
     }
 
@@ -733,12 +808,16 @@
       if (!prev) { show(c); return; }
       const before = themeOf(prev), after = themeOf(c);
       const themeChanged = before !== after;
-      if (themeChanged && (before === 'blocks' || after === 'blocks') && typeof bookEl.animate === 'function') {
+      const transitionTheme = before === 'tricorder' || after === 'tricorder' ? 'tricorder' : 'blocks';
+      const transition = { blocks: wipeBlocks, tricorder: jumpToSpace }[transitionTheme];
+      if (themeChanged && transition && typeof bookEl.animate === 'function') {
         busy = true;
-        wipeBlocks(c, after === 'blocks').catch(() => {
+        const reveal = () => {
+          bookEl.classList.remove('morphing');
           show(c);
           if (narrow.matches) chapterEl.scrollIntoView({ behavior: 'instant' });
-        }).finally(() => {
+        };
+        transition(reveal, after === transitionTheme).catch(reveal).finally(() => {
           busy = false;
           turnTo(fromHash());
         });
