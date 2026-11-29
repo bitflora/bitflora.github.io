@@ -142,6 +142,33 @@
 
     .ribbon { position: absolute; top: -6px; left: calc(50% + 30px); width: 18px; height: 70px; background: var(--rubric); z-index: 6; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 85%, 0 100%); box-shadow: 0 2px 4px #0006; }
 
+    .departure-cover { display: none; }
+    .book.closing .ribbon { visibility: hidden; }
+    .book.closing .page.left {
+      z-index: 6; backface-visibility: hidden; transform-origin: right center;
+    }
+    .book.departed { opacity: 0; }
+    .book.closing .departure-cover {
+      position: absolute; z-index: 7; display: grid; place-content: center;
+      pointer-events: none; backface-visibility: hidden;
+      transform-origin: left center; border-radius: 4px 8px 8px 4px;
+      background:
+        linear-gradient(90deg, #26130f 0, #44231a 12px, #b98b5544 14px, #2a140f 16px, #0000 24px),
+        radial-gradient(ellipse at 46% 38%, #633624, #301911 80%);
+      box-shadow: inset 0 0 0 2px #c3976744, inset 0 0 34px #1b0d09,
+        3px 3px 0 #c9b589, 6px 6px 0 #3c2117;
+      color: #e1bb7b; text-align: center;
+    }
+    .departure-cover::before {
+      content: ''; position: absolute; inset: 6% 8% 6% 10%;
+      border: 4px double #c69b6399; border-radius: 8px;
+    }
+    .departure-cover strong {
+      font: 400 clamp(22px, 4vw, 48px)/1.05 'UnifrakturMaguntia', Georgia, serif;
+      margin: 0 14px 10px;
+    }
+    .departure-cover span { font-family: 'IM Fell English SC', Georgia, serif; letter-spacing: 0.15em; }
+
     /* ══════════════════════════════════════════════════════════════
        Themes. A book may set `theme`; body[data-theme] restyles the
        whole spread while one of its chapters is open.
@@ -436,6 +463,7 @@
     <a class="mc-done" id="mc-done" href="#">Done</a>
 
     <div class="leaf" id="leaf" aria-hidden="true"><div class="face chapter" id="leaf-front"></div><div class="face back"></div></div>
+    <div class="departure-cover" aria-hidden="true"><strong>The Collected Works</strong><span>Tim Jasko</span></div>
   </div>
 
   <script>
@@ -682,6 +710,48 @@
       el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
     }
 
+    async function closeBook() {
+      const leftPage = toc.closest('.page');
+      const cover = bookEl.querySelector('.departure-cover');
+      const book = bookEl.getBoundingClientRect();
+      const left = leftPage.getBoundingClientRect();
+      const right = chapterEl.getBoundingClientRect();
+      const visibleHeight = rect => Math.max(0, Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0));
+      const compact = narrow.matches;
+      const coverLeft = compact && visibleHeight(left) >= visibleHeight(right);
+      const page = coverLeft ? left : right;
+      const x = page.left - book.left, y = page.top - book.top;
+      Object.assign(cover.style, { left: `${x}px`, top: `${y}px`, width: `${page.width}px`, height: `${page.height}px` });
+
+      const animations = [];
+      const close = { duration: 380, easing: 'cubic-bezier(.42,0,.3,1)', fill: 'both' };
+      bookEl.classList.add('closing');
+      try {
+        const start = compact ? -95 : -180;
+        animations.push(cover.animate({ transform: [`rotateY(${start}deg)`, 'rotateY(0deg)'] }, close));
+        if (compact) {
+          const otherPage = coverLeft ? chapterEl : leftPage;
+          animations.push(otherPage.animate({ opacity: [1, 0] }, close));
+        } else {
+          animations.push(leftPage.animate({ transform: ['rotateY(0deg)', 'rotateY(180deg)'] }, close));
+        }
+        await Promise.all(animations.map(animation => animation.finished));
+
+        const transformOrigin = `${x + page.width / 2}px ${y + page.height / 2}px`;
+        const flight = bookEl.animate([
+          { transformOrigin, transform: 'translate(0, 0) rotate(0deg) scale(1)', opacity: 1 },
+          { transformOrigin, transform: 'translate(4vw, -6vh) rotate(8deg) scale(0.82)', opacity: 1, offset: 0.37 },
+          { transformOrigin, transform: 'translate(25vw, -60vh) rotate(28deg) scale(0.12)', opacity: 0 },
+        ], { duration: 420, easing: 'cubic-bezier(.3,.2,.65,1)', fill: 'both' });
+        animations.push(flight);
+        await flight.finished;
+        bookEl.classList.add('departed');
+      } finally {
+        animations.forEach(animation => animation.cancel());
+        bookEl.classList.remove('closing');
+      }
+    }
+
     async function wipeBlocks(reveal, entering) {
       const wipe = document.createElement('div');
       wipe.className = 'block-wipe';
@@ -805,11 +875,12 @@
       if (themeChanged && transition && typeof bookEl.animate === 'function') {
         busy = true;
         const reveal = () => {
-          bookEl.classList.remove('morphing');
+          bookEl.classList.remove('morphing', 'departed');
           show(c);
           if (narrow.matches) chapterEl.scrollIntoView({ behavior: 'instant' });
         };
-        transition(reveal, after === transitionTheme).catch(reveal).finally(() => {
+        const departure = before === 'book' ? closeBook() : Promise.resolve();
+        departure.then(() => transition(reveal, after === transitionTheme)).catch(reveal).finally(() => {
           busy = false;
           turnTo(fromHash());
         });
