@@ -353,6 +353,18 @@
     }
     body[data-theme="blocks"] .mc-done:hover { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px #000; color: #ffffa0; }
 
+    .block-wipe {
+      position: fixed; inset: 0; z-index: 10;
+      display: grid; overflow: hidden; pointer-events: none;
+    }
+    .block-wipe span {
+      background: var(--tile);
+      box-shadow: inset 0 4px #ffffff20, inset 4px 0 #ffffff12, inset -4px -4px #0004;
+    }
+    .block-wipe .grass {
+      background: linear-gradient(180deg, var(--grass) 0 24%, #0000 24%), var(--tile);
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .book.morphing, .chapter.blip, .lc-wave svg, .device-head .leds i { animation: none; }
       body[data-theme="tricorder"] .page.right::after { animation: none; }
@@ -658,6 +670,56 @@
       el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
     }
 
+    async function wipeBlocks(c, entering) {
+      const wipe = document.createElement('div');
+      wipe.className = 'block-wipe';
+      wipe.setAttribute('aria-hidden', 'true');
+
+      const { clientWidth: width, clientHeight: height } = document.documentElement;
+      const size = Math.max(width, height) / 18;
+      const columns = Math.ceil(width / size), rows = Math.ceil(height / size);
+      wipe.style.gridTemplate = `repeat(${rows}, 1fr) / repeat(${columns}, 1fr)`;
+
+      const earth = ['#755039', '#896042', '#654630', '#976e4b'];
+      const grass = ['#6b903d', '#7ca348', '#537832', '#628638'];
+      const stone = ['#616158', '#72716a', '#55564e', '#808077'];
+      const tiles = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < columns; x++) {
+          const tile = document.createElement('span');
+          const shade = Math.floor(Math.random() * earth.length);
+          const ground = rows * 0.32 + Math.sin(x * 0.65);
+          tile.style.setProperty('--tile', (y > ground + rows * 0.3 ? stone : earth)[shade]);
+          if (y <= ground) {
+            tile.className = 'grass';
+            tile.style.setProperty('--grass', grass[shade]);
+          }
+          const progress = (x + y) / (columns + rows - 2);
+          const delay = 160 * (entering ? progress : 1 - progress) + Math.random() * 70;
+          tiles.push({ tile, delay });
+          wipe.appendChild(tile);
+        }
+      }
+
+      const reducedMotion = calm.matches;
+      const closed = reducedMotion ? { opacity: 0 } : { clipPath: 'inset(50%)' };
+      const open = reducedMotion ? { opacity: 1 } : { clipPath: 'inset(0%)' };
+      const easing = reducedMotion ? 'ease-in-out' : 'steps(4, end)';
+      const animateTiles = (from, to) => Promise.all(tiles.map(({ tile, delay }) =>
+        tile.animate([from, to], { duration: 160, delay, easing, fill: 'both' }).finished));
+
+      document.body.appendChild(wipe);
+      try {
+        await animateTiles(closed, open);
+        bookEl.classList.remove('morphing');
+        show(c);
+        if (narrow.matches) chapterEl.scrollIntoView({ behavior: 'instant' });
+        await animateTiles(open, closed);
+      } finally {
+        wipe.remove();
+      }
+    }
+
     let current = null;
     let lastOutsideBlocks = flat[0];
     let busy = false;
@@ -669,10 +731,22 @@
       doneEl.href = '#' + lastOutsideBlocks.slug;
 
       if (!prev) { show(c); return; }
-      const themeChanged = themeOf(prev) !== themeOf(c);
-      const effect = themeChanged ? 'morph' : themeOf(c) === 'tricorder' ? 'blip' : null;
-      if (narrow.matches) { show(c, effect); chapterEl.scrollIntoView({ behavior: 'smooth' }); return; }
-      if (themeChanged || themeOf(c) !== 'book' || calm.matches) { show(c, effect); return; }
+      const before = themeOf(prev), after = themeOf(c);
+      const themeChanged = before !== after;
+      if (themeChanged && (before === 'blocks' || after === 'blocks') && typeof bookEl.animate === 'function') {
+        busy = true;
+        wipeBlocks(c, after === 'blocks').catch(() => {
+          show(c);
+          if (narrow.matches) chapterEl.scrollIntoView({ behavior: 'instant' });
+        }).finally(() => {
+          busy = false;
+          turnTo(fromHash());
+        });
+        return;
+      }
+      const effect = themeChanged ? 'morph' : after === 'tricorder' ? 'blip' : null;
+      if (narrow.matches) { show(c, effect); chapterEl.scrollIntoView({ behavior: calm.matches ? 'instant' : 'smooth' }); return; }
+      if (themeChanged || after !== 'book' || calm.matches) { show(c, effect); return; }
 
       // book → book: turn the page
       busy = true;
