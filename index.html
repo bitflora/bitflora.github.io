@@ -383,11 +383,6 @@
       background: linear-gradient(180deg, var(--grass) 0 24%, #0000 24%), var(--tile);
     }
 
-    @media (prefers-reduced-motion: reduce) {
-      .book.morphing, .chapter.blip, .lc-wave svg, .device-head .leds i { animation: none; }
-      body[data-theme="tricorder"] .page.right::after { animation: none; }
-    }
-
     @media (max-width: 860px) {
       body[data-theme="tricorder"] .book { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 14px; }
       body[data-theme="tricorder"] .ribbon { display: none; }
@@ -509,7 +504,6 @@
     const leafFront = document.getElementById('leaf-front');
     const bookEl    = document.querySelector('.book');
     const doneEl    = document.getElementById('mc-done');
-    const calm      = matchMedia('(prefers-reduced-motion: reduce)');
     const narrow    = matchMedia('(max-width: 860px)');
     const flat      = [];
 
@@ -682,7 +676,7 @@
       document.body.dataset.theme = themeOf(c);
       render(c);
       tickLcd();
-      if (calm.matches || !effect) return;
+      if (!effect) return;
       const el = effect === 'morph' ? bookEl : chapterEl;
       const cls = effect === 'morph' ? 'morphing' : 'blip';
       el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
@@ -719,12 +713,10 @@
         }
       }
 
-      const reducedMotion = calm.matches;
-      const closed = reducedMotion ? { opacity: 0 } : { clipPath: 'inset(50%)' };
-      const open = reducedMotion ? { opacity: 1 } : { clipPath: 'inset(0%)' };
-      const easing = reducedMotion ? 'ease-in-out' : 'steps(4, end)';
+      const closed = { clipPath: 'inset(50%)' };
+      const open = { clipPath: 'inset(0%)' };
       const animateTiles = (from, to) => Promise.all(tiles.map(({ tile, delay }) =>
-        tile.animate([from, to], { duration: 160, delay, easing, fill: 'both' }).finished));
+        tile.animate([from, to], { duration: 160, delay, easing: 'steps(4, end)', fill: 'both' }).finished));
 
       document.body.appendChild(wipe);
       try {
@@ -824,8 +816,8 @@
         return;
       }
       const effect = themeChanged ? 'morph' : after === 'tricorder' ? 'blip' : null;
-      if (narrow.matches) { show(c, effect); chapterEl.scrollIntoView({ behavior: calm.matches ? 'instant' : 'smooth' }); return; }
-      if (themeChanged || after !== 'book' || calm.matches) { show(c, effect); return; }
+      if (narrow.matches) { show(c, effect); chapterEl.scrollIntoView({ behavior: 'smooth' }); return; }
+      if (themeChanged || after !== 'book') { show(c, effect); return; }
 
       // book → book: turn the page
       busy = true;
@@ -902,7 +894,7 @@
         raf = requestAnimationFrame(frame);
       }
       function sync() {
-        const on = document.body.dataset.theme === 'tricorder' && !calm.matches && !document.hidden;
+        const on = document.body.dataset.theme === 'tricorder' && !document.hidden;
         if (on && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
         else if (!on && raf) { cancelAnimationFrame(raf); raf = 0; setTimeout(() => { if (!raf) ctx.clearRect(0, 0, w, h); }, 500); }
       }
@@ -910,7 +902,6 @@
       size();
       addEventListener('resize', size);
       document.addEventListener('visibilitychange', sync);
-      calm.addEventListener('change', sync);
       new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['data-theme'] });
       sync();
     })();
